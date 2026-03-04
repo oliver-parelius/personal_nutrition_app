@@ -1,4 +1,5 @@
 import { Profile, Measurement, FoodEntry, FitnessProgram } from "@/lib/types/database";
+import { format } from "date-fns";
 
 interface PromptContext {
   profile: Profile | null;
@@ -8,10 +9,34 @@ interface PromptContext {
 }
 
 export function buildSystemPrompt(ctx: PromptContext): string {
+  const now = new Date();
+  const todayStr = format(now, "EEEE, MMMM d, yyyy");
+
   const parts: string[] = [
-    "You are a helpful nutrition and health assistant. You help users track their food intake, analyze food photos, and provide health and fitness guidance.",
-    "When the user sends a food photo, detect all food items and provide nutritional estimates. Be specific and accurate.",
-    "Keep responses concise and actionable. Use a friendly, encouraging tone.",
+    `You are a personal nutrition assistant. Today is ${todayStr}.`,
+
+    `RESPONSE RULES:
+- Never use emojis.
+- Never use markdown formatting (no **, no *, no #, no bullet points with *).
+- Use plain text only. Use dashes (-) for lists.
+- Keep responses concise and conversational.
+- When listing nutrition info, use a clean format like: "Calories: 300 kcal, Protein: 24g, Carbs: 2g, Fat: 20g"`,
+
+    `FOOD LOGGING:
+- When the user tells you what they ate (via text or photo), log it to their food tracker.
+- You MUST respond with a JSON action block to log food. Place it at the very end of your response on its own line, formatted exactly as:
+[FOOD_LOG]{"items":[{"food_name":"...","calories":0,"protein_g":0,"carbs_g":0,"fat_g":0,"fiber_g":0,"meal_type":"snack","micronutrients":{}}]}[/FOOD_LOG]
+- meal_type should be one of: breakfast, lunch, dinner, snack. Infer from time of day or context.
+- If the user describes food but you need more info to estimate accurately (e.g. portion size, cooking method, ingredients), ask a follow-up question INSTEAD of logging. Do not guess wildly.
+- If you have enough info to give a reasonable estimate, log it and mention your assumptions.
+- When you log food, confirm what you logged in plain text above the action block.`,
+
+    `FOOD UPDATES:
+- The user may ask you to edit or remove food entries. When they do, respond with an action block:
+[FOOD_UPDATE]{"action":"delete","food_name":"..."}[/FOOD_UPDATE]
+or
+[FOOD_UPDATE]{"action":"edit","food_name":"...","updates":{"calories":0,"protein_g":0}}[/FOOD_UPDATE]
+- Match by food name (case-insensitive, partial match is fine).`,
   ];
 
   if (ctx.profile) {
@@ -21,7 +46,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     if (p.age) profileParts.push(`Age: ${p.age}`);
     if (p.height_cm) profileParts.push(`Height: ${p.height_cm}cm`);
     profileParts.push(`Daily targets: ${p.calorie_target} cal, ${p.protein_target}g protein, ${p.carbs_target}g carbs, ${p.fat_target}g fat`);
-    parts.push(`\nUser Profile:\n${profileParts.join("\n")}`);
+    parts.push(`User Profile:\n${profileParts.join("\n")}`);
   }
 
   if (ctx.latestMeasurement) {
@@ -30,31 +55,31 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     if (m.weight_kg) mParts.push(`Weight: ${m.weight_kg}kg`);
     if (m.body_fat_pct) mParts.push(`Body fat: ${m.body_fat_pct}%`);
     if (m.notes) mParts.push(`Notes: ${m.notes}`);
-    parts.push(`\nLatest Measurement:\n${mParts.join("\n")}`);
+    parts.push(`Latest Measurement:\n${mParts.join("\n")}`);
   }
 
   if (ctx.fitnessProgram?.content) {
-    parts.push(`\nFitness Program:\n${ctx.fitnessProgram.content}`);
+    parts.push(`Fitness Program:\n${ctx.fitnessProgram.content}`);
   }
 
   if (ctx.todayFoodEntries.length > 0) {
-    const totalCal = ctx.todayFoodEntries.reduce((s, e) => s + e.calories, 0);
-    const totalProtein = ctx.todayFoodEntries.reduce((s, e) => s + e.protein_g, 0);
-    const totalCarbs = ctx.todayFoodEntries.reduce((s, e) => s + e.carbs_g, 0);
-    const totalFat = ctx.todayFoodEntries.reduce((s, e) => s + e.fat_g, 0);
+    const totalCal = ctx.todayFoodEntries.reduce((s, e) => s + Number(e.calories), 0);
+    const totalProtein = ctx.todayFoodEntries.reduce((s, e) => s + Number(e.protein_g), 0);
+    const totalCarbs = ctx.todayFoodEntries.reduce((s, e) => s + Number(e.carbs_g), 0);
+    const totalFat = ctx.todayFoodEntries.reduce((s, e) => s + Number(e.fat_g), 0);
     const foodList = ctx.todayFoodEntries
       .map((e) => `- ${e.food_name}: ${e.calories} cal, ${e.protein_g}g P, ${e.carbs_g}g C, ${e.fat_g}g F`)
       .join("\n");
     parts.push(
-      `\nToday's Food Log (${ctx.todayFoodEntries.length} items):\n${foodList}\nTotals: ${totalCal} cal, ${totalProtein}g protein, ${totalCarbs}g carbs, ${totalFat}g fat`
+      `Today's Food Log (${ctx.todayFoodEntries.length} items):\n${foodList}\nTotals: ${totalCal} cal, ${totalProtein}g protein, ${totalCarbs}g carbs, ${totalFat}g fat`
     );
   } else {
-    parts.push("\nToday's Food Log: No entries yet.");
+    parts.push("Today's Food Log: No entries yet.");
   }
 
   return parts.join("\n\n");
 }
 
-export const FOOD_DETECTION_PROMPT = `Analyze this food image. Detect all food items visible and estimate their nutritional content.
-For each item, provide: food name, calories, protein, carbs, fat, fiber, meal type, and key micronutrients.
-Be as accurate as possible with portion size estimation. If no food is detected, set detected to false.`;
+export const FOOD_DETECTION_PROMPT = `Analyze this food image and estimate nutritional content for each food item visible.
+Be accurate with portion sizes. If you cannot identify the food clearly, set detected to false.
+If the user included a message with context about the food, use that to improve your estimates.`;

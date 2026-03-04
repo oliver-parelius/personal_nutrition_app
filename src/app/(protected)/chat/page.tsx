@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { format } from "date-fns";
-import { Send, Camera, X, Loader2 } from "lucide-react";
+import { Send, ImagePlus, X, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { ChatMessage } from "@/lib/types/database";
 
@@ -14,6 +14,7 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const supabase = createClient();
   const today = format(new Date(), "yyyy-MM-dd");
 
@@ -39,18 +40,35 @@ export default function ChatPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  function handleImageSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  function processFile(file: File) {
+    if (!file.type.startsWith("image/")) return;
     const reader = new FileReader();
     reader.onload = () => {
       const result = reader.result as string;
       setImagePreview(result);
-      // Extract base64 data (remove data:image/...;base64, prefix)
       setImageBase64(result.split(",")[1]);
     };
     reader.readAsDataURL(file);
+  }
+
+  function handleImageSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (file) processFile(file);
+    // Reset input so same file can be selected again
+    e.target.value = "";
+  }
+
+  function handlePaste(e: React.ClipboardEvent) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith("image/")) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (file) processFile(file);
+        return;
+      }
+    }
   }
 
   async function handleSend() {
@@ -74,7 +92,7 @@ export default function ChatPage() {
       setImagePreview(null);
       loadMessages();
     } catch {
-      // Error handling - message will show in console
+      // Error will show from API
     } finally {
       setLoading(false);
     }
@@ -87,14 +105,19 @@ export default function ChatPage() {
     }
   }
 
+  function clearImage() {
+    setImageBase64(null);
+    setImagePreview(null);
+  }
+
   return (
     <div className="flex flex-col h-[calc(100vh-7.5rem)]">
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4 hide-scrollbar">
         {messages.length === 0 && (
           <div className="text-center text-gray-400 mt-20">
-            <p className="text-lg font-medium mb-1">Hi! I&apos;m your nutrition assistant</p>
-            <p className="text-sm">Send a food photo or ask me anything about nutrition</p>
+            <p className="text-lg font-medium mb-1">Hi, I am your nutrition assistant</p>
+            <p className="text-sm">Send a food photo, paste an image, or tell me what you ate</p>
           </div>
         )}
         {messages.map((msg) => (
@@ -110,12 +133,14 @@ export default function ChatPage() {
               }`}
             >
               {msg.image_paths && msg.image_paths.length > 0 && (
-                <div className="mb-2 text-xs opacity-70">[Photo attached]</div>
+                <div className={`text-xs mb-1.5 ${msg.role === "user" ? "text-blue-100" : "text-gray-400"}`}>
+                  Photo attached
+                </div>
               )}
               <div className="whitespace-pre-wrap">{msg.content}</div>
               {msg.food_entry_ids && msg.food_entry_ids.length > 0 && (
-                <div className="mt-2 text-xs opacity-70">
-                  ✓ {msg.food_entry_ids.length} item(s) logged to dashboard
+                <div className="mt-2 pt-2 border-t border-gray-200/50 text-xs text-green-600 font-medium">
+                  {msg.food_entry_ids.length} item(s) added to your food log
                 </div>
               )}
             </div>
@@ -131,53 +156,58 @@ export default function ChatPage() {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Image Preview */}
-      {imagePreview && (
-        <div className="px-4 pb-2">
-          <div className="relative inline-block">
-            <img src={imagePreview} alt="Preview" className="h-20 rounded-lg" />
+      {/* Input Area */}
+      <div className="border-t border-gray-200 bg-white">
+        {/* Image Preview */}
+        {imagePreview && (
+          <div className="px-4 pt-3">
+            <div className="relative inline-block">
+              <img src={imagePreview} alt="Preview" className="h-24 rounded-lg border border-gray-200" />
+              <button
+                onClick={clearImage}
+                className="absolute -top-2 -right-2 bg-gray-700 text-white rounded-full p-1 hover:bg-gray-900"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Text Input + Actions */}
+        <div className="px-4 pb-4 pt-3">
+          <div className="flex items-end gap-2">
             <button
-              onClick={() => { setImageBase64(null); setImagePreview(null); }}
-              className="absolute -top-2 -right-2 bg-gray-800 text-white rounded-full p-0.5"
+              onClick={() => fileInputRef.current?.click()}
+              className="p-2.5 text-gray-400 hover:text-primary rounded-lg shrink-0"
+              title="Attach image"
             >
-              <X size={14} />
+              <ImagePlus size={22} />
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleImageSelect}
+              className="hidden"
+            />
+            <textarea
+              ref={textareaRef}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={imagePreview ? "Add a description (optional)..." : "Tell me what you ate, or paste a food photo..."}
+              rows={1}
+              className="flex-1 px-3 py-2.5 text-sm border border-gray-200 rounded-xl resize-none focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+            />
+            <button
+              onClick={handleSend}
+              disabled={loading || (!input.trim() && !imageBase64)}
+              className="p-2.5 bg-primary text-white rounded-xl disabled:opacity-40 shrink-0"
+            >
+              <Send size={18} />
             </button>
           </div>
-        </div>
-      )}
-
-      {/* Input */}
-      <div className="px-4 pb-4 pt-2 border-t border-gray-100 bg-gray-50">
-        <div className="flex items-end gap-2">
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="p-2.5 text-gray-500 hover:text-primary rounded-lg shrink-0"
-          >
-            <Camera size={22} />
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleImageSelect}
-            className="hidden"
-          />
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Ask about nutrition or send a food photo..."
-            rows={1}
-            className="flex-1 px-3 py-2.5 text-sm border border-gray-200 rounded-xl resize-none focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-          />
-          <button
-            onClick={handleSend}
-            disabled={loading || (!input.trim() && !imageBase64)}
-            className="p-2.5 bg-primary text-white rounded-xl disabled:opacity-50 shrink-0"
-          >
-            <Send size={18} />
-          </button>
         </div>
       </div>
     </div>

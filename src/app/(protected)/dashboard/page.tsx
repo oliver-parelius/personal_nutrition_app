@@ -1,18 +1,20 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { format, addDays, subDays } from "date-fns";
+import { format, addDays, subDays, startOfWeek, isSameDay, isToday } from "date-fns";
 import { ChevronLeft, ChevronRight, Plus, Pencil, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { FoodEntry, Profile } from "@/lib/types/database";
 
 export default function DashboardPage() {
-  const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"));
+  const [selectedDate, setSelectedDate] = useState(new Date());
   const [entries, setEntries] = useState<FoodEntry[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingEntry, setEditingEntry] = useState<FoodEntry | null>(null);
   const supabase = createClient();
+
+  const dateStr = format(selectedDate, "yyyy-MM-dd");
 
   const loadData = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -23,14 +25,14 @@ export default function DashboardPage() {
         .from("food_entries")
         .select("*")
         .eq("user_id", user.id)
-        .eq("date", date)
+        .eq("date", dateStr)
         .order("created_at", { ascending: true }),
       supabase.from("profiles").select("*").eq("id", user.id).single(),
     ]);
 
     setEntries(foodData || []);
     setProfile(profileData);
-  }, [date, supabase]);
+  }, [dateStr, supabase]);
 
   useEffect(() => {
     loadData();
@@ -47,7 +49,6 @@ export default function DashboardPage() {
     { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0 }
   );
 
-  // Aggregate micronutrients
   const micronutrients: Record<string, number> = {};
   entries.forEach((e) => {
     if (e.micronutrients && typeof e.micronutrients === "object") {
@@ -64,7 +65,7 @@ export default function DashboardPage() {
 
   async function handleAddOrEdit(formData: FormData) {
     const body = {
-      date,
+      date: dateStr,
       food_name: formData.get("food_name") as string,
       calories: Number(formData.get("calories")),
       protein_g: Number(formData.get("protein_g")),
@@ -94,24 +95,58 @@ export default function DashboardPage() {
 
   const targets = profile || { calorie_target: 2000, protein_target: 150, carbs_target: 250, fat_target: 65 };
 
+  // Generate week days centered around selected date
+  const weekStart = startOfWeek(selectedDate, { weekStartsOn: 1 });
+  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+
   return (
     <div className="px-4 py-4 max-w-lg mx-auto">
-      {/* Date Navigation */}
-      <div className="flex items-center justify-between mb-6">
-        <button onClick={() => setDate(format(subDays(new Date(date + "T12:00:00"), 1), "yyyy-MM-dd"))} className="p-2">
+      {/* Month + Navigation */}
+      <div className="flex items-center justify-between mb-3">
+        <button
+          onClick={() => setSelectedDate(subDays(selectedDate, 7))}
+          className="p-2 text-gray-400 hover:text-gray-600"
+        >
           <ChevronLeft size={20} />
         </button>
         <div className="text-center">
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="text-center font-semibold bg-transparent border-none focus:outline-none"
-          />
+          <span className="font-semibold text-sm">{format(selectedDate, "MMMM yyyy")}</span>
         </div>
-        <button onClick={() => setDate(format(addDays(new Date(date + "T12:00:00"), 1), "yyyy-MM-dd"))} className="p-2">
+        <button
+          onClick={() => setSelectedDate(addDays(selectedDate, 7))}
+          className="p-2 text-gray-400 hover:text-gray-600"
+        >
           <ChevronRight size={20} />
         </button>
+      </div>
+
+      {/* Week Strip */}
+      <div className="flex gap-1 mb-5">
+        {weekDays.map((day) => {
+          const selected = isSameDay(day, selectedDate);
+          const today = isToday(day);
+          return (
+            <button
+              key={day.toISOString()}
+              onClick={() => setSelectedDate(day)}
+              className={`flex-1 flex flex-col items-center py-2 rounded-xl transition-all ${
+                selected
+                  ? "bg-primary text-white"
+                  : today
+                  ? "bg-blue-50 text-primary ring-2 ring-primary"
+                  : "text-gray-500 hover:bg-gray-100"
+              }`}
+            >
+              <span className="text-[10px] font-medium uppercase">{format(day, "EEE")}</span>
+              <span className={`text-sm font-semibold mt-0.5 ${selected ? "text-white" : ""}`}>
+                {format(day, "d")}
+              </span>
+              {today && !selected && (
+                <div className="w-1 h-1 rounded-full bg-primary mt-0.5" />
+              )}
+            </button>
+          );
+        })}
       </div>
 
       {/* Nutrition Progress */}
@@ -121,6 +156,12 @@ export default function DashboardPage() {
         <MacroBar label="Protein" current={totals.protein_g} target={targets.protein_target} unit="g" color="bg-red-500" />
         <MacroBar label="Carbs" current={totals.carbs_g} target={targets.carbs_target} unit="g" color="bg-blue-500" />
         <MacroBar label="Fat" current={totals.fat_g} target={targets.fat_target} unit="g" color="bg-yellow-500" />
+        {totals.fiber_g > 0 && (
+          <div className="flex justify-between text-sm text-gray-500 mt-1">
+            <span>Fiber</span>
+            <span>{Math.round(totals.fiber_g)}g</span>
+          </div>
+        )}
       </div>
 
       {/* Micronutrients */}
@@ -129,8 +170,8 @@ export default function DashboardPage() {
           <h2 className="font-semibold mb-3">Micronutrients</h2>
           <div className="grid grid-cols-2 gap-2">
             {Object.entries(micronutrients).map(([key, val]) => (
-              <div key={key} className="flex justify-between text-sm py-1 px-2 bg-gray-50 rounded">
-                <span className="text-gray-600">{key.replace(/_/g, " ")}</span>
+              <div key={key} className="flex justify-between text-sm py-1.5 px-2.5 bg-gray-50 rounded-lg">
+                <span className="text-gray-600 capitalize">{key.replace(/_/g, " ")}</span>
                 <span className="font-medium">{Math.round(val * 10) / 10}</span>
               </div>
             ))}
@@ -164,11 +205,11 @@ export default function DashboardPage() {
 
         <div className="space-y-2">
           {entries.map((entry) => (
-            <div key={entry.id} className="flex items-center justify-between py-2 border-b border-gray-100 last:border-0">
+            <div key={entry.id} className="flex items-center justify-between py-2.5 border-b border-gray-100 last:border-0">
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm truncate">{entry.food_name}</p>
-                <p className="text-xs text-gray-500">
-                  {entry.calories} cal · {entry.protein_g}P · {entry.carbs_g}C · {entry.fat_g}F
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {entry.calories} cal - {entry.protein_g}g P - {entry.carbs_g}g C - {entry.fat_g}g F
                 </p>
               </div>
               <div className="flex items-center gap-1 ml-2">
@@ -192,16 +233,17 @@ function MacroBar({ label, current, target, unit, color }: {
   label: string; current: number; target: number; unit: string; color: string;
 }) {
   const pct = Math.min((current / target) * 100, 100);
+  const over = current > target;
   return (
     <div className="mb-3">
       <div className="flex justify-between text-sm mb-1">
         <span className="font-medium">{label}</span>
-        <span className="text-gray-500">
+        <span className={over ? "text-red-500 font-medium" : "text-gray-500"}>
           {Math.round(current)} / {target} {unit}
         </span>
       </div>
       <div className="h-2.5 bg-gray-100 rounded-full overflow-hidden">
-        <div className={`h-full rounded-full ${color} transition-all`} style={{ width: `${pct}%` }} />
+        <div className={`h-full rounded-full ${over ? "bg-red-400" : color} transition-all`} style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
